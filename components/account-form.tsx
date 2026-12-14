@@ -1,119 +1,300 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 
+type ProfileSection = 'overview' | 'details' | 'addresses' | 'preferences';
 type AccountMode = 'login' | 'signup';
 
+type ProfileData = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  birthday: string;
+  address1: string;
+  address2: string;
+  city: string;
+  state: string;
+  postalCode: string;
+  emailUpdates: boolean;
+  smsUpdates: boolean;
+};
+
+const PROFILE_STORAGE_KEY = 'styled-profile';
+
+const initialProfile: ProfileData = {
+  firstName: 'Alex',
+  lastName: 'Morgan',
+  email: 'alex.morgan@example.com',
+  phone: '+1 (212) 555-0184',
+  birthday: '1998-06-14',
+  address1: '123 Fashion Avenue',
+  address2: 'Apt 4B',
+  city: 'New York',
+  state: 'NY',
+  postalCode: '10001',
+  emailUpdates: true,
+  smsUpdates: false,
+};
+
 export function AccountForm() {
-  const [mode, setMode] = useState<AccountMode>('login');
+  const [isSignedIn, setIsSignedIn] = useState(true);
+  const [accountMode, setAccountMode] = useState<AccountMode>('login');
+  const [section, setSection] = useState<ProfileSection>('overview');
   const [message, setMessage] = useState('');
-  const [messageIsError, setMessageIsError] = useState(false);
-  const isSignup = mode === 'signup';
+  const [profile, setProfile] = useState<ProfileData>(initialProfile);
+  const [profileDraft, setProfileDraft] = useState<ProfileData>(initialProfile);
+  const [profileReady, setProfileReady] = useState(false);
 
-  function changeMode(nextMode: AccountMode) {
-    setMode(nextMode);
-    setMessage('');
-  }
+  useEffect(() => {
+    try {
+      const savedProfile = window.localStorage.getItem(PROFILE_STORAGE_KEY);
+      if (savedProfile) {
+        const parsedProfile: unknown = JSON.parse(savedProfile);
+        if (typeof parsedProfile === 'object' && parsedProfile !== null) {
+          const savedProfile = { ...initialProfile, ...(parsedProfile as Partial<ProfileData>) };
+          setProfile(savedProfile);
+          setProfileDraft(savedProfile);
+        }
+      }
+    } finally {
+      setProfileReady(true);
+    }
+  }, []);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (!profileReady) return;
+    window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
+  }, [profile, profileReady]);
+
+  const fullName = `${profile.firstName} ${profile.lastName}`;
+  const initials = `${profile.firstName.charAt(0)}${profile.lastName.charAt(0)}`.toUpperCase();
+
+  function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
 
-    if (isSignup && formData.get('password') !== formData.get('confirm-password')) {
-      setMessageIsError(true);
+    if (accountMode === 'signup' && formData.get('password') !== formData.get('confirm-password')) {
       setMessage('Those passwords do not match. Please try again.');
       return;
     }
 
-    setMessageIsError(false);
-    setMessage("Account services aren't connected yet. Your details were not sent or saved.");
+    if (accountMode === 'signup') {
+      const name = String(formData.get('name') ?? '').trim();
+      const nameParts = name.split(/\s+/).filter(Boolean);
+      const firstName = nameParts[0] ?? '';
+      const lastName = nameParts.slice(1).join(' ');
+      const email = String(formData.get('email') ?? profile.email);
+      const signupProfile = {
+        ...profile,
+        firstName,
+        lastName,
+        email,
+      };
+      setProfile(signupProfile);
+      setProfileDraft(signupProfile);
+    }
+
+    setMessage('');
+    setIsSignedIn(true);
+  }
+
+  function handleProfileSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setProfile(profileDraft);
+    setMessage('Your changes have been saved.');
+  }
+
+  function handlePreferencesSave() {
+    setProfile(profileDraft);
+    setMessage('Your preferences have been saved.');
+  }
+
+  if (!isSignedIn) {
+    const isSignup = accountMode === 'signup';
+
+    return (
+      <section className="auth-page">
+        <div className="account-art" aria-label="Styled for your next chapter">
+          <p className="eyebrow">Your style, your rules</p>
+          <h1>Good looks.<span>Good to go.</span></h1>
+          <p>Sign in or join the club for a little more you.</p>
+          <span className="account-art-mark" aria-hidden="true">s.</span>
+        </div>
+        <div className="account-panel" aria-labelledby="account-heading">
+          <p className="eyebrow">Welcome to Styled</p>
+          <h2 id="account-heading">{isSignup ? 'Create your account' : 'Welcome back'}</h2>
+          <p className="account-description">
+            {isSignup ? 'Join us for first dibs on new drops and more.' : 'Sign in to pick up right where you left off.'}
+          </p>
+          <div className="account-tabs" role="group" aria-label="Choose an account action">
+            <button type="button" aria-pressed={!isSignup} onClick={() => { setAccountMode('login'); setMessage(''); }}>Sign in</button>
+            <button type="button" aria-pressed={isSignup} onClick={() => { setAccountMode('signup'); setMessage(''); }}>Create account</button>
+          </div>
+          <form className="account-form" onSubmit={handleAuthSubmit}>
+            {isSignup && (
+              <label>Name<input type="text" name="name" autoComplete="name" placeholder="Your name" required /></label>
+            )}
+            <label>Email address<input type="email" name="email" autoComplete="email" placeholder="you@example.com" required /></label>
+            <label>Password<input type="password" name="password" autoComplete={isSignup ? 'new-password' : 'current-password'} placeholder="At least 8 characters" minLength={isSignup ? 8 : undefined} required /></label>
+            {isSignup && (
+              <label>Confirm password<input type="password" name="confirm-password" autoComplete="new-password" placeholder="Enter your password again" minLength={8} required /></label>
+            )}
+            <button className="primary-button account-submit" type="submit">{isSignup ? 'Create account' : 'Sign in'}</button>
+            {message && <p className="account-message account-message-error" role="alert">{message}</p>}
+          </form>
+        </div>
+      </section>
+    );
   }
 
   return (
-    <section className="account-panel" aria-labelledby="account-heading">
-      <p className="eyebrow">Welcome to Styled</p>
-      <h2 id="account-heading">{isSignup ? 'Create your account' : 'Welcome back'}</h2>
-      <p className="account-description">
-        {isSignup ? 'Join us for first dibs on new drops and more.' : 'Sign in to pick up right where you left off.'}
-      </p>
-
-      <div className="account-tabs" role="group" aria-label="Choose an account action">
+    <section className="profile-page" aria-label="Account profile">
+      <aside className="profile-sidebar">
+        <div className="profile-avatar" aria-hidden="true">{initials}</div>
+        <div>
+          <p className="eyebrow">Styled member</p>
+          <h1>{fullName}</h1>
+          <p>{profile.email}</p>
+        </div>
+        <nav className="profile-nav" aria-label="Profile sections">
+          {([
+            ['overview', 'Overview'],
+            ['details', 'Personal details'],
+            ['addresses', 'Addresses'],
+            ['preferences', 'Preferences'],
+          ] as const).map(([value, label]) => (
+            <button
+              type="button"
+              key={value}
+              aria-current={section === value ? 'page' : undefined}
+              onClick={() => {
+                setProfileDraft(profile);
+                setSection(value);
+                setMessage('');
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         <button
           type="button"
-          aria-pressed={!isSignup}
-          onClick={() => changeMode('login')}
+          className="profile-sign-out"
+          onClick={() => {
+            setSection('overview');
+            setMessage('');
+            setIsSignedIn(false);
+          }}
         >
-          Sign in
+          Sign out
         </button>
-        <button
-          type="button"
-          aria-pressed={isSignup}
-          onClick={() => changeMode('signup')}
-        >
-          Create account
-        </button>
-      </div>
+      </aside>
 
-      <div>
-        <form className="account-form" onSubmit={handleSubmit}>
-          {isSignup && (
-            <label>
-              Name
-              <input
-                type="text"
-                name="name"
-                autoComplete="name"
-                placeholder="Your name"
-                required
-              />
-            </label>
-          )}
-          <label>
-            Email address
-            <input
-              type="email"
-              name="email"
-              autoComplete="email"
-              placeholder="you@example.com"
-              required
-            />
-          </label>
-          <label>
-            Password
-            <input
-              type="password"
-              name="password"
-              autoComplete={isSignup ? 'new-password' : 'current-password'}
-              placeholder="At least 8 characters"
-              minLength={isSignup ? 8 : undefined}
-              required
-            />
-          </label>
-          {isSignup && (
-            <label>
-              Confirm password
-              <input
-                type="password"
-                name="confirm-password"
-                autoComplete="new-password"
-                placeholder="Enter your password again"
-                minLength={8}
-                required
-              />
-            </label>
-          )}
-          <p className="account-prototype-note">
-            This is a preview form. Account sign-in is not available yet, and details entered here are not stored.
-          </p>
-          <button className="primary-button account-submit" type="submit">
-            {isSignup ? 'Create account' : 'Sign in'}
-          </button>
-          {message && (
-            <p className={messageIsError ? 'account-message account-message-error' : 'account-message'} role={messageIsError ? 'alert' : 'status'}>
-              {message}
-            </p>
-          )}
-        </form>
+      <div className="profile-content">
+        {section === 'overview' && (
+          <>
+            <header className="profile-heading">
+              <p className="eyebrow">Member dashboard</p>
+              <h2>Hey, {profile.firstName}.</h2>
+              <p>Here is what is happening with your Styled account.</p>
+            </header>
+
+            <div className="profile-stats" aria-label="Account summary">
+              <div><strong>3</strong><span>Orders</span></div>
+              <div><strong>8</strong><span>Wishlist items</span></div>
+              <div><strong>240</strong><span>Style points</span></div>
+            </div>
+
+            <div className="profile-grid">
+              <article className="profile-card profile-order">
+                <p className="profile-card-label">Latest order</p>
+                <h3>Order #SLY-10482</h3>
+                <p>Placed December 10, 2026</p>
+                <div className="profile-status-row">
+                  <span className="profile-status">On the way</span>
+                  <span>$124.00</span>
+                </div>
+                <button type="button" className="secondary-button">View order</button>
+              </article>
+
+              <article className="profile-card">
+                <p className="profile-card-label">Saved address</p>
+                <h3>Home</h3>
+                <p>{fullName}<br />{profile.address1}{profile.address2 ? `, ${profile.address2}` : ''}<br />{profile.city}, {profile.state} {profile.postalCode}</p>
+                <button type="button" className="text-button" onClick={() => setSection('addresses')}>Edit address</button>
+              </article>
+
+              <article className="profile-card profile-membership">
+                <p className="profile-card-label">Styled rewards</p>
+                <h3>Keep it moving.</h3>
+                <p>60 points until your next $10 reward.</p>
+                <div className="profile-progress" aria-label="240 of 300 points"><span /></div>
+              </article>
+            </div>
+          </>
+        )}
+
+        {section === 'details' && (
+          <div className="profile-panel">
+            <header className="profile-heading">
+              <p className="eyebrow">Account</p>
+              <h2>Personal details</h2>
+            </header>
+            <form className="profile-form" onSubmit={handleProfileSubmit}>
+              <div className="profile-form-row">
+                <label>First name<input name="firstName" value={profileDraft.firstName} onChange={(event) => setProfileDraft((current) => ({ ...current, firstName: event.target.value }))} required /></label>
+                <label>Last name<input name="lastName" value={profileDraft.lastName} onChange={(event) => setProfileDraft((current) => ({ ...current, lastName: event.target.value }))} required /></label>
+              </div>
+              <label>Email address<input type="email" name="email" value={profileDraft.email} onChange={(event) => setProfileDraft((current) => ({ ...current, email: event.target.value }))} required /></label>
+              <label>Phone number<input type="tel" name="phone" value={profileDraft.phone} onChange={(event) => setProfileDraft((current) => ({ ...current, phone: event.target.value }))} /></label>
+              <label>Date of birth<input type="date" name="birthday" value={profileDraft.birthday} onChange={(event) => setProfileDraft((current) => ({ ...current, birthday: event.target.value }))} /></label>
+              <button type="submit" className="primary-button">Save details</button>
+              {message && <p className="profile-message" role="status">{message}</p>}
+            </form>
+          </div>
+        )}
+
+        {section === 'addresses' && (
+          <div className="profile-panel">
+            <header className="profile-heading">
+              <p className="eyebrow">Shipping</p>
+              <h2>Addresses</h2>
+            </header>
+            <form className="profile-form" onSubmit={handleProfileSubmit}>
+              <label>Address line 1<input name="address1" value={profileDraft.address1} onChange={(event) => setProfileDraft((current) => ({ ...current, address1: event.target.value }))} required /></label>
+              <label>Address line 2<input name="address2" value={profileDraft.address2} onChange={(event) => setProfileDraft((current) => ({ ...current, address2: event.target.value }))} /></label>
+              <div className="profile-form-row">
+                <label>City<input name="city" value={profileDraft.city} onChange={(event) => setProfileDraft((current) => ({ ...current, city: event.target.value }))} required /></label>
+                <label>State<input name="state" value={profileDraft.state} onChange={(event) => setProfileDraft((current) => ({ ...current, state: event.target.value }))} required /></label>
+              </div>
+              <label>Postal code<input name="postalCode" value={profileDraft.postalCode} onChange={(event) => setProfileDraft((current) => ({ ...current, postalCode: event.target.value }))} required /></label>
+              <button type="submit" className="primary-button">Save address</button>
+              {message && <p className="profile-message" role="status">{message}</p>}
+            </form>
+          </div>
+        )}
+
+        {section === 'preferences' && (
+          <div className="profile-panel">
+            <header className="profile-heading">
+              <p className="eyebrow">Updates</p>
+              <h2>Communication preferences</h2>
+            </header>
+            <div className="profile-toggles">
+              <label>
+                <span><strong>Email updates</strong><small>New drops, offers, and order updates</small></span>
+                <input type="checkbox" checked={profileDraft.emailUpdates} onChange={(event) => setProfileDraft((current) => ({ ...current, emailUpdates: event.target.checked }))} />
+              </label>
+              <label>
+                <span><strong>SMS updates</strong><small>Delivery alerts and exclusive offers</small></span>
+                <input type="checkbox" checked={profileDraft.smsUpdates} onChange={(event) => setProfileDraft((current) => ({ ...current, smsUpdates: event.target.checked }))} />
+              </label>
+            </div>
+            <button type="button" className="primary-button" onClick={handlePreferencesSave}>Save preferences</button>
+            {message && <p className="profile-message" role="status">{message}</p>}
+          </div>
+        )}
       </div>
     </section>
   );
