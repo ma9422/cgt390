@@ -22,16 +22,16 @@ type ProfileData = {
 };
 
 const initialProfile: ProfileData = {
-  firstName: 'Alex',
-  lastName: 'Morgan',
-  email: 'alex.morgan@example.com',
-  phone: '+1 (212) 555-0184',
-  birthday: '1998-06-14',
-  address1: '123 Fashion Avenue',
-  address2: 'Apt 4B',
-  city: 'New York',
-  state: 'NY',
-  postalCode: '10001',
+  firstName: '',
+  lastName: '',
+  email: '',
+  phone: '',
+  birthday: '',
+  address1: '',
+  address2: '',
+  city: '',
+  state: '',
+  postalCode: '',
   emailUpdates: true,
   smsUpdates: false,
 };
@@ -44,30 +44,69 @@ export function AccountForm() {
   const [message, setMessage] = useState('');
   const [profile, setProfile] = useState<ProfileData>(initialProfile);
   const [profileDraft, setProfileDraft] = useState<ProfileData>(initialProfile);
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);
 
   async function loadProfile() {
-    const response = await fetch('/api/profile', { cache: 'no-store' });
+    setProfileLoadFailed(false);
+
+    let response: Response;
+    try {
+      response = await fetch('/api/profile', { cache: 'no-store' });
+    } catch {
+      setProfile(initialProfile);
+      setProfileDraft(initialProfile);
+      setProfileLoadFailed(true);
+      setMessage('Could not reach the profile service. Saving is disabled until it loads successfully.');
+      setIsSignedIn(true);
+      return;
+    }
     if (response.status === 401) {
       setIsSignedIn(false);
       return;
     }
 
     if (!response.ok) {
-      setMessage('Could not load your profile.');
+      setProfile(initialProfile);
+      setProfileDraft(initialProfile);
+      setProfileLoadFailed(true);
+      setMessage('Could not load your profile. Saving is disabled until it loads successfully.');
       setIsSignedIn(true);
       return;
     }
 
-    const data = await response.json() as { profile?: Partial<ProfileData> };
+    let data: { profile?: Partial<ProfileData> };
+    try {
+      data = await response.json() as { profile?: Partial<ProfileData> };
+    } catch {
+      setProfile(initialProfile);
+      setProfileDraft(initialProfile);
+      setProfileLoadFailed(true);
+      setMessage('Could not read your profile. Saving is disabled until it loads successfully.');
+      setIsSignedIn(true);
+      return;
+    }
     const loadedProfile = { ...initialProfile, ...(data.profile ?? {}) };
     setProfile(loadedProfile);
     setProfileDraft(loadedProfile);
+    setProfileLoadFailed(false);
+    setMessage('');
     setIsSignedIn(true);
   }
 
   useEffect(() => {
     let mounted = true;
-    const client = createClient();
+    let client: ReturnType<typeof createClient>;
+
+    try {
+      client = createClient();
+    } catch (error) {
+      setIsSignedIn(false);
+      setMessage(error instanceof Error ? error.message : 'Supabase is not configured.');
+      return () => {
+        mounted = false;
+      };
+    }
+
     setSupabase(client);
 
     client.auth.getUser().then(({ data, error }) => {
@@ -150,6 +189,13 @@ export function AccountForm() {
   }
 
   async function saveProfile(sectionName: 'details' | 'addresses' | 'preferences') {
+    if (profileLoadFailed) {
+      setMessage('Could not save: reload your profile before making changes.');
+      return;
+    }
+
+    const emailChanged = sectionName === 'details'
+      && profileDraft.email.trim() !== profile.email.trim();
     const payload = sectionName === 'details'
       ? {
           section: 'details',
@@ -174,20 +220,37 @@ export function AccountForm() {
             smsUpdates: profileDraft.smsUpdates,
           };
 
-    const response = await fetch('/api/profile', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    let response: Response;
+    try {
+      response = await fetch('/api/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      setMessage('Network error. Your changes were not saved.');
+      return;
+    }
 
-    const data = await response.json() as { error?: string; issues?: Record<string, string[]> };
+    let data: { error?: string; issues?: Record<string, string[]> };
+    try {
+      data = await response.json() as { error?: string; issues?: Record<string, string[]> };
+    } catch {
+      setMessage('The server returned an unreadable error. Your changes were not saved.');
+      return;
+    }
+
     if (!response.ok) {
       setMessage(data.error ?? 'Could not save profile changes.');
       return;
     }
 
     await loadProfile();
-    setMessage(sectionName === 'preferences' ? 'Your preferences have been saved.' : 'Your changes have been saved.');
+    if (emailChanged) {
+      setMessage('Check your inbox to confirm your new email.');
+    } else {
+      setMessage(sectionName === 'preferences' ? 'Your preferences have been saved.' : 'Your changes have been saved.');
+    }
   }
 
   function handleProfileSubmit(event: FormEvent<HTMLFormElement>) {
@@ -297,7 +360,8 @@ export function AccountForm() {
               <p>Here is what is happening with your Styled account.</p>
             </header>
 
-            <div className="profile-stats" aria-label="Account summary">
+            <p className="profile-card-label">Sample account data</p>
+            <div className="profile-stats" aria-label="Sample account summary">
               <div><strong>3</strong><span>Orders</span></div>
               <div><strong>8</strong><span>Wishlist items</span></div>
               <div><strong>240</strong><span>Style points</span></div>
@@ -305,6 +369,7 @@ export function AccountForm() {
 
             <div className="profile-grid">
               <article className="profile-card profile-order">
+                <p className="profile-card-label">Sample order</p>
                 <p className="profile-card-label">Latest order</p>
                 <h3>Order #SLY-10482</h3>
                 <p>Placed December 10, 2026</p>
@@ -323,6 +388,7 @@ export function AccountForm() {
               </article>
 
               <article className="profile-card profile-membership">
+                <p className="profile-card-label">Sample rewards data</p>
                 <p className="profile-card-label">Styled rewards</p>
                 <h3>Keep it moving.</h3>
                 <p>60 points until your next $10 reward.</p>
@@ -346,7 +412,7 @@ export function AccountForm() {
               <label>Email address<input type="email" name="email" value={profileDraft.email} onChange={(event) => setProfileDraft((current) => ({ ...current, email: event.target.value }))} required /></label>
               <label>Phone number<input type="tel" name="phone" value={profileDraft.phone} onChange={(event) => setProfileDraft((current) => ({ ...current, phone: event.target.value }))} /></label>
               <label>Date of birth<input type="date" name="birthday" value={profileDraft.birthday} onChange={(event) => setProfileDraft((current) => ({ ...current, birthday: event.target.value }))} /></label>
-              <button type="submit" className="primary-button">Save details</button>
+              <button type="submit" className="primary-button" disabled={profileLoadFailed}>Save details</button>
               {message && <p className="profile-message" role="status">{message}</p>}
             </form>
           </div>
@@ -366,7 +432,7 @@ export function AccountForm() {
                 <label>State<input name="state" value={profileDraft.state} onChange={(event) => setProfileDraft((current) => ({ ...current, state: event.target.value }))} required /></label>
               </div>
               <label>Postal code<input name="postalCode" value={profileDraft.postalCode} onChange={(event) => setProfileDraft((current) => ({ ...current, postalCode: event.target.value }))} required /></label>
-              <button type="submit" className="primary-button">Save address</button>
+              <button type="submit" className="primary-button" disabled={profileLoadFailed}>Save address</button>
               {message && <p className="profile-message" role="status">{message}</p>}
             </form>
           </div>
@@ -388,7 +454,7 @@ export function AccountForm() {
                 <input type="checkbox" checked={profileDraft.smsUpdates} onChange={(event) => setProfileDraft((current) => ({ ...current, smsUpdates: event.target.checked }))} />
               </label>
             </div>
-            <button type="button" className="primary-button" onClick={handlePreferencesSave}>Save preferences</button>
+            <button type="button" className="primary-button" onClick={handlePreferencesSave} disabled={profileLoadFailed}>Save preferences</button>
             {message && <p className="profile-message" role="status">{message}</p>}
           </div>
         )}
