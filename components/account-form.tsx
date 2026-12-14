@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
+import { createClient } from '@/lib/supabase/client';
 
 type ProfileSection = 'overview' | 'details' | 'addresses' | 'preferences';
 type AccountMode = 'login' | 'signup';
@@ -20,8 +21,6 @@ type ProfileData = {
   smsUpdates: boolean;
 };
 
-const PROFILE_STORAGE_KEY = 'styled-profile';
-
 const initialProfile: ProfileData = {
   firstName: 'Alex',
   lastName: 'Morgan',
@@ -38,40 +37,74 @@ const initialProfile: ProfileData = {
 };
 
 export function AccountForm() {
-  const [isSignedIn, setIsSignedIn] = useState(true);
+  const [supabase, setSupabase] = useState<ReturnType<typeof createClient> | null>(null);
+  const [isSignedIn, setIsSignedIn] = useState<boolean | null>(null);
   const [accountMode, setAccountMode] = useState<AccountMode>('login');
   const [section, setSection] = useState<ProfileSection>('overview');
   const [message, setMessage] = useState('');
   const [profile, setProfile] = useState<ProfileData>(initialProfile);
   const [profileDraft, setProfileDraft] = useState<ProfileData>(initialProfile);
-  const [profileReady, setProfileReady] = useState(false);
 
-  useEffect(() => {
-    try {
-      const savedProfile = window.localStorage.getItem(PROFILE_STORAGE_KEY);
-      if (savedProfile) {
-        const parsedProfile: unknown = JSON.parse(savedProfile);
-        if (typeof parsedProfile === 'object' && parsedProfile !== null) {
-          const savedProfile = { ...initialProfile, ...(parsedProfile as Partial<ProfileData>) };
-          setProfile(savedProfile);
-          setProfileDraft(savedProfile);
-        }
-      }
-    } finally {
-      setProfileReady(true);
+  async function loadProfile() {
+    const response = await fetch('/api/profile', { cache: 'no-store' });
+    if (response.status === 401) {
+      setIsSignedIn(false);
+      return;
     }
-  }, []);
+
+    if (!response.ok) {
+      setMessage('Could not load your profile.');
+      setIsSignedIn(true);
+      return;
+    }
+
+    const data = await response.json() as { profile?: Partial<ProfileData> };
+    const loadedProfile = { ...initialProfile, ...(data.profile ?? {}) };
+    setProfile(loadedProfile);
+    setProfileDraft(loadedProfile);
+    setIsSignedIn(true);
+  }
 
   useEffect(() => {
-    if (!profileReady) return;
-    window.localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile));
-  }, [profile, profileReady]);
+    let mounted = true;
+    const client = createClient();
+    setSupabase(client);
+
+    client.auth.getUser().then(({ data, error }) => {
+      if (!mounted) return;
+      if (error || !data.user) {
+        setIsSignedIn(false);
+      } else {
+        void loadProfile();
+      }
+    });
+
+    const { data: subscription } = client.auth.onAuthStateChange((event) => {
+      if (!mounted) return;
+      if (event === 'SIGNED_OUT') {
+        setProfile(initialProfile);
+        setProfileDraft(initialProfile);
+        setIsSignedIn(false);
+      } else if (event === 'SIGNED_IN') {
+        void loadProfile();
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.subscription.unsubscribe();
+    };
+  }, []);
 
   const fullName = `${profile.firstName} ${profile.lastName}`;
   const initials = `${profile.firstName.charAt(0)}${profile.lastName.charAt(0)}`.toUpperCase();
 
-  function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!supabase) {
+      setMessage('Account services are still loading. Please try again.');
+      return;
+    }
     const formData = new FormData(event.currentTarget);
 
     if (accountMode === 'signup' && formData.get('password') !== formData.get('confirm-password')) {
@@ -79,35 +112,103 @@ export function AccountForm() {
       return;
     }
 
+    const email = String(formData.get('email') ?? '').trim();
+    const password = String(formData.get('password') ?? '');
+
     if (accountMode === 'signup') {
       const name = String(formData.get('name') ?? '').trim();
       const nameParts = name.split(/\s+/).filter(Boolean);
-      const firstName = nameParts[0] ?? '';
-      const lastName = nameParts.slice(1).join(' ');
-      const email = String(formData.get('email') ?? profile.email);
-      const signupProfile = {
-        ...profile,
-        firstName,
-        lastName,
+      const { error } = await supabase.auth.signUp({
         email,
-      };
-      setProfile(signupProfile);
-      setProfileDraft(signupProfile);
+        password,
+        options: {
+          data: {
+            first_name: nameParts[0] ?? '',
+            last_name: nameParts.slice(1).join(' '),
+          },
+        },
+      });
+
+      if (error) {
+        setMessage(error.message);
+        return;
+      }
+
+      setMessage('Check your email to confirm your account, then sign in.');
+      setAccountMode('login');
+      return;
+    }
+
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) {
+      setMessage(error.message);
+      return;
     }
 
     setMessage('');
-    setIsSignedIn(true);
+    await loadProfile();
+  }
+
+  async function saveProfile(sectionName: 'details' | 'addresses' | 'preferences') {
+    const payload = sectionName === 'details'
+      ? {
+          section: 'details',
+          firstName: profileDraft.firstName,
+          lastName: profileDraft.lastName,
+          email: profileDraft.email,
+          phone: profileDraft.phone,
+          birthday: profileDraft.birthday,
+        }
+      : sectionName === 'addresses'
+        ? {
+            section: 'addresses',
+            address1: profileDraft.address1,
+            address2: profileDraft.address2,
+            city: profileDraft.city,
+            state: profileDraft.state,
+            postalCode: profileDraft.postalCode,
+          }
+        : {
+            section: 'preferences',
+            emailUpdates: profileDraft.emailUpdates,
+            smsUpdates: profileDraft.smsUpdates,
+          };
+
+    const response = await fetch('/api/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await response.json() as { error?: string; issues?: Record<string, string[]> };
+    if (!response.ok) {
+      setMessage(data.error ?? 'Could not save profile changes.');
+      return;
+    }
+
+    await loadProfile();
+    setMessage(sectionName === 'preferences' ? 'Your preferences have been saved.' : 'Your changes have been saved.');
   }
 
   function handleProfileSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setProfile(profileDraft);
-    setMessage('Your changes have been saved.');
+    void saveProfile(section === 'details' ? 'details' : 'addresses');
   }
 
   function handlePreferencesSave() {
-    setProfile(profileDraft);
-    setMessage('Your preferences have been saved.');
+    void saveProfile('preferences');
+  }
+
+  async function handleSignOut() {
+    if (!supabase) return;
+    await supabase.auth.signOut();
+    setSection('overview');
+    setMessage('');
+    setIsSignedIn(false);
+  }
+
+  if (isSignedIn === null) {
+    return <main className="account-page"><p className="checkout-loading">Loading account...</p></main>;
   }
 
   if (!isSignedIn) {
@@ -181,11 +282,7 @@ export function AccountForm() {
         <button
           type="button"
           className="profile-sign-out"
-          onClick={() => {
-            setSection('overview');
-            setMessage('');
-            setIsSignedIn(false);
-          }}
+          onClick={() => void handleSignOut()}
         >
           Sign out
         </button>
